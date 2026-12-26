@@ -284,11 +284,17 @@ try {
         await page.getByText("Add pairs").click();
         await page.getByText("₹349", { exact: true }).waitFor();
         await page.getByLabel("Pairs to add · Black · 11").waitFor();
-        const currentPrice = page
-          .getByLabel("Pairs to add · Black · 08")
-          .first();
-        assert.match(await currentPrice.getAttribute("aria-label"), /₹450/);
-        await currentPrice.fill("3");
+        const counts = page.getByLabel(/Pairs to add .* Black .* 08$/);
+        assert.equal(await counts.count(), 2);
+        await page
+          .locator("label")
+          .filter({ hasText: /Size 08.*450/ })
+          .getByRole("spinbutton")
+          .fill("3");
+        assert.equal(
+          await page.getByRole("link", { name: "Restock" }).count(),
+          0,
+        );
         await page.getByLabel("Pairs to add · White · 10").fill("7");
         await page.getByText("Save stock").click();
         await page.getByText("Receive saved").click();

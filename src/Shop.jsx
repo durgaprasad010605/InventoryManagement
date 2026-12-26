@@ -1,5 +1,5 @@
 import React, { useState as state, useEffect } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { Plus, Minus, ShoppingCart, ListFilter, Trash2 } from "lucide-react";
 import {
   db,
@@ -172,11 +172,6 @@ export default function Shop(props) {
                 Add footwear
               </button>
             )}
-            {page === 2 && (
-              <Link className="btn" to="/receive">
-                Restock
-              </Link>
-            )}
             <button onClick={() => O(!open)}>
               <ListFilter />
               Filters
@@ -244,11 +239,7 @@ export default function Shop(props) {
           )}
           <State
             rows={rows}
-            empty={
-              receive
-                ? "No footwear found. Add a design or change your search."
-                : "No matching pairs in stock. Use Receive stock to add pairs."
-            }
+            empty="No footwear found. Add a design or change your search."
           />
           <div className="products">
             {rows &&
@@ -526,12 +517,6 @@ function DesignCard({
           <div className="size-grid">
             {group
               .filter((r) => r.colour === colour)
-              .sort(
-                (a, b) =>
-                  Number(a.size) - Number(b.size) ||
-                  Number(!a.qty) - Number(!b.qty) ||
-                  b.price - a.price,
-              )
               .map((r) => {
                 const selected = list.find((i) => i.id === r.id);
                 if (receive || adding)
@@ -543,14 +528,7 @@ function DesignCard({
                         <small>{money(r.price)}</small>
                       )}
                       <input
-                        aria-label={
-                          "Pairs to add · " +
-                          colour +
-                          " · " +
-                          r.size +
-                          " · MRP " +
-                          money(r.price)
-                        }
+                        aria-label={"Pairs to add · " + colour + " · " + r.size}
                         type="number"
                         inputMode="numeric"
                         min="0"

@@ -1,0 +1,224 @@
+import { existsSync, readFileSync } from "node:fs";
+const ownerEmail = existsSync("src/owner.local.json")
+  ? JSON.parse(readFileSync("src/owner.local.json", "utf8")).email
+  : "owner@solestock.app";
+import { chromium } from "playwright";
+import { createServer } from "vite";
+import assert from "node:assert/strict";
+process.env.VITE_SUPABASE_URL = "https://test.invalid";
+process.env.VITE_SUPABASE_ANON_KEY = "test-only";
+const server = await createServer({
+  server: { host: "127.0.0.1", port: 5189 },
+  logLevel: "error",
+});
+await server.listen();
+const browser = await chromium.launch({ channel: "chrome" });
+try {
+  const errors = [];
+  for (const width of [320, 390, 980, 1366, 1920]) {
+    const page = await browser.newPage({
+      viewport: { width, height: width === 980 ? 1800 : 840 },
+      hasTouch: width <= 980,
+      isMobile: width < 980,
+    });
+    page.setDefaultTimeout(9000);
+    page.on(
+      "pageerror",
+      (e) => console.error(e.message) || errors.push(e.message),
+    );
+    const writes = [],
+      dialogs = [];
+    page.on("dialog", async (d) => {
+      dialogs.push(d.message());
+      await d.dismiss();
+    });
+    let design;
+    await page.route("https://test.invalid/**", (route) => {
+      const path = new URL(route.request().url()).pathname.split("/").pop();
+      if (
+        path === "token" &&
+        route.request().postDataJSON().password === "rejected"
+      )
+        return route.fulfill({
+          status: 400,
+          json: {
+            code: "invalid_credentials",
+            message: "Invalid login credentials",
+          },
+        });
+      if (path === "token")
+        assert.equal(route.request().postDataJSON().email, ownerEmail);
+      if (path === "transact") {
+        const request = route.request().postDataJSON();
+        writes.push(request);
+        if (request.action === "Design") design = request.data;
+        return route.fulfill({ json: "product-1" });
+      }
+      const data = {
+        token: {
+          user: { id: "1" },
+          access_token: "test",
+          refresh_token: "test",
+          expires_in: 3600,
+          token_type: "bearer",
+        },
+        owner_ok: true,
+        profiles: { username: "shop", id: "1" },
+        matches_login:
+          path === "matches_login" &&
+          route.request().postDataJSON()?.candidate === "shop",
+        business_settings: {
+          info: { name: "SoleStock", treatment: "Exclusive" },
+        },
+        overview: {
+          today: 450,
+          monthly: 123456,
+          sold: 1,
+          outstanding: 200,
+          pairs: 12,
+          designs: 1,
+          variants: 1,
+          customers: 1,
+          empty: 0,
+          low: 0,
+        },
+        categories: [{ name: "School Shoes", id: "1" }],
+        catalog: [
+          {
+            id: "1",
+            product: "product-1",
+            active: true,
+            name: "School lace-up shoes",
+            category: "School Shoes",
+            colour: "Black",
+            size: "08",
+            price: 450,
+            cost: 100,
+            qty: 12,
+            tax: 0,
+            status: "Available",
+            sku: "SKU-08",
+          },
+        ],
+      };
+      data.catalog.push(
+        { ...data.catalog[0], id: "2", size: "09", sku: "SKU-09", qty: 4 },
+        {
+          ...data.catalog[0],
+          id: "3",
+          colour: "White",
+          size: "10",
+          sku: "SKU-10",
+          qty: 2,
+        },
+      );
+      if (design && route.request().url().includes("select=id%2Csku"))
+        data.catalog = design.items.map((r, i) => ({
+          ...r,
+          id: String(i + 1),
+        }));
+      return route.fulfill({ json: data[path] ?? [] });
+    });
+    await page.goto(server.resolvedUrls.local[0], { timeout: 60000 });
+    await page.getByLabel("Username").waitFor();
+    assert.equal(await page.locator("input[type=email]").count(), 0);
+    await page.getByLabel("Username").fill("wrong");
+    await page.getByText("Show password").click();
+    assert.equal(
+      await page.locator("[name=password]").getAttribute("type"),
+      "text",
+    );
+    await page.getByText("Hide password").click();
+    await page.getByLabel("Password", { exact: true }).fill("password");
+    await page.getByRole("button", { name: "Login" }).click();
+    await page.getByText(/Username does not match/).click();
+    await page.getByLabel("Username").fill("shop");
+    if (width === 390) {
+      await page.getByLabel("Password", { exact: true }).fill("rejected");
+      await page.getByRole("button", { name: "Login" }).click();
+      await page.getByText(/Username accepted/).click();
+      await page.getByLabel("Password", { exact: true }).fill("password");
+    }
+    await page.getByRole("button", { name: "Login" }).click();
+    await page.getByText("Shop overview").waitFor();
+    await page.getByText("12 pairs").waitFor();
+    async function fit() {
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+        width + " " + page.url(),
+      );
+    }
+    await fit();
+    await page.getByText("New bill").click();
+    await page.getByRole("button", { name: /Size 08/ }).click();
+    if (width <= 980) await page.getByText(/Review bill/).click();
+    await page.getByText("Total ₹450", { exact: true }).waitFor();
+    await fit();
+    await page.getByLabel("Pairs", { exact: true }).fill("2");
+    await page.getByLabel("Discount (₹)").fill("50");
+    await page.getByText("Total ₹850", { exact: true }).waitFor();
+    for (const path of [
+      "stock",
+      "stock?new",
+      "receive",
+      "sales",
+      "debts",
+      "pdf",
+      "archives",
+      "settings",
+    ]) {
+      await page.evaluate((p) => (location.hash = "/" + p), path);
+      await page.waitForTimeout(110);
+      await fit();
+      if (path === "stock") {
+        await page.getByText("18 pairs").waitFor();
+        assert.equal(await page.locator(".design").count(), 1);
+        await page.getByText("Add pairs").click();
+        await page.getByLabel("Pairs to add · Black · 08").fill("3");
+        await page.getByLabel("Pairs to add · White · 10").fill("7");
+        await page.getByText("Save stock").click();
+        await page.getByText("Receive saved").click();
+        assert.deepEqual(
+          writes.at(-1).data.items.map((r) => [r.id, r.qty]),
+          [
+            ["1", 3],
+            ["3", 7],
+          ],
+        );
+        await page.evaluate(() => (location.hash = "/sales"));
+        await page.waitForTimeout(150);
+      }
+      if (path === "receive") {
+        await page.getByLabel("Pairs to add · Black · 09").fill("12");
+        if (width <= 980) await page.getByText(/Review receipt/).click();
+        await page
+          .getByRole("button", { name: "Receive stock", exact: true })
+          .click();
+        await page.getByText("Receive saved").click();
+        assert.equal(writes.at(-1).data.items[0].qty, 12);
+        assert.deepEqual(dialogs, []);
+      }
+      if (path === "stock?new") {
+        await page.locator("dialog").waitFor();
+        await page.getByLabel("Design name").fill("187");
+        await page.getByLabel("Pairs per new size").fill("3");
+        await page.getByText("Add all sizes").click();
+        await page.getByText("Pairs to add: 18").waitFor();
+        await page.getByText("Save design · 6 sizes").waitFor();
+        await page.getByText("Save design · 6 sizes").click();
+        await page.getByText("Design saved", { exact: false }).click();
+        assert.equal(writes.at(-1).action, "Receive");
+        assert.equal(writes.at(-1).data.items.length, 6);
+        assert.equal(writes.at(-1).data.items[0].qty, 3);
+      }
+    }
+    console.log("Layout passed", width);
+    await page.close();
+  }
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+  await server.close();
+}

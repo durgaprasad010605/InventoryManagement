@@ -7,7 +7,7 @@ Single-owner footwear inventory and billing. Use the app over HTTPS or localhost
 1. Create a dedicated Supabase project. In Authentication settings disable new user signups and anonymous sign-ins. Leave email/password login enabled.
 2. In Authentication → Users choose Add user → Create new user. Enter `owner@solestock.app`, choose a strong password and enable **Auto Confirm User**. No confirmation email is needed. Do not invite a user. Copy the new user UUID.
 3. This internal address must be under your control if email delivery is enabled. If you do not control the example domain, create src/owner.local.json containing {"email":"your-address@example.com"} using an address you control before creating the account. Rebuild after changing it. There is no public signup or email recovery screen.
-4. In SQL Editor run [001_shop.sql](supabase/migrations/001_shop.sql) and then [002_owner.sql](supabase/migrations/002_owner.sql), once each. They create the business tables, owner checks, private storage buckets, policies and archive functions.
+4. In SQL Editor run [001_shop.sql](supabase/migrations/001_shop.sql), [002_owner.sql](supabase/migrations/002_owner.sql) and [003_loose_items.sql](supabase/migrations/003_loose_items.sql) in order, once each. They create the business tables, owner checks, private storage buckets, policies and archive functions.
 5. In a separate SQL query replace the UUID placeholder with the copied UUID. Choose your preferred username in place of shop.
 
 ```sql
@@ -18,7 +18,7 @@ Only one profile is allowed. The username is case-insensitive at login. Change i
 
 ## Upgrade an existing installation
 
-Back up the database. Keep the existing Auth account and its UUID. Set the address in src/owner.local.json to match the existing account. Apply **only 002_owner.sql** once to a database already running the original 001 schema. It retains the existing owner and sets the username to `owner` if absent. Sign in and change it under Settings. Remove old scheduled deployment jobs and unused deployment credentials. Redeploy the static app. Existing private reports remain available.
+Back up the database. Keep the existing Auth account and its UUID. Set the address in src/owner.local.json to match the existing account. Run 002_owner.sql only if the original 001 schema has not yet been upgraded. For an existing username-based installation run only [003_loose_items.sql](supabase/migrations/003_loose_items.sql) to enable loose items. This preserves shop data. It retains the existing owner and sets the username to `owner` if absent. Sign in and change it under Settings. Remove old scheduled deployment jobs and unused deployment credentials. Redeploy the static app. Existing private reports remain available.
 
 ## Owner mapping and deployment
 
@@ -38,6 +38,8 @@ Use the project HTTPS URL and public anon or publishable key. Run `npm run dev`,
 Set shop details in Settings. The theme switch remembers the selected mode in this browser. New designs use zero tax. Historic bills and previously configured item rates are preserved.
 
 ## Daily use
+
+- Open New bill → Loose item. Enter the price for one item and optionally a name. Tap Add to bill, then adjust quantity in the cart. Loose items can be sold alone or with footwear, including on credit. Their value counts towards the invoice total. They never create stock records or count as footwear pairs.
 
 - Choose Add footwear → Boys, Girls or Shoes. Under Shoes choose Girls, Boys or Belt and select Black or White. Choose the size range, purchase price and MRP. Enter counts separately in each size box. Switch colours to add more sizes. Blank sizes are skipped. Saving creates the design and then records stock as a receipt. If the second step fails, retry in the same dialog.
 - Inventory groups colours and sizes under each design. Tap Add pairs, enter counts beside the sizes and tap Save stock. For a delivery across multiple designs or a changed purchase cost use Receive stock. Review quantities and purchase prices and tap Receive stock once. Both actions increase existing counts immediately.

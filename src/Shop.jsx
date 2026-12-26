@@ -54,6 +54,7 @@ export default function Shop(props) {
     [delivery, U] = state([]),
     [drafts, setDrafts] = state({}),
     [receipt, H] = state(null),
+    [loose, showLoose] = state(false),
     [open, O] = state(false);
   const list = receive ? delivery : cart,
     set = receive ? U : C;
@@ -130,6 +131,12 @@ export default function Shop(props) {
       <div className={page === 2 ? "" : "workspace"}>
         <div>
           <div className="row">
+            {bill && (
+              <button className="primary" onClick={() => showLoose(true)}>
+                <Plus />
+                Loose item
+              </button>
+            )}
             {page !== 1 && (
               <button className="primary" onClick={() => D({})}>
                 <Plus />
@@ -235,8 +242,15 @@ export default function Shop(props) {
           <>
             <button className="floating primary" onClick={() => B(true)}>
               <ShoppingCart />
-              {pairCount} {pairCount === 1 ? "pair" : "pairs"} · Review{" "}
-              {bill ? "bill" : "receipt"}
+              {pairCount}{" "}
+              {list.some((i) => i.loose)
+                ? pairCount === 1
+                  ? "item"
+                  : "items"
+                : pairCount === 1
+                  ? "pair"
+                  : "pairs"}{" "}
+              · Review {bill ? "bill" : "receipt"}
             </button>
             <div className={"basket panel " + (basket ? "shown" : "")}>
               <button className="back" onClick={() => B(false)}>
@@ -259,6 +273,16 @@ export default function Shop(props) {
           </>
         )}
       </div>
+      {bill && loose && (
+        <LooseItem
+          close={() => showLoose(false)}
+          add={(line) => {
+            C((prev) => [...prev, line]);
+            showLoose(false);
+            notify(line.name + " added · " + money(line.price));
+          }}
+        />
+      )}
       {design && cats && (
         <Design {...props} item={design} close={() => D(null)} />
       )}
@@ -324,6 +348,50 @@ export default function Shop(props) {
         </React.Suspense>
       )}
     </>
+  );
+}
+function LooseItem({ add, close }) {
+  const [price, setPrice] = state(""),
+    [name, setName] = state("");
+  return (
+    <Modal title="Loose item" close={close}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (+price > 0)
+            add({
+              id: uid(),
+              loose: true,
+              name: name.trim() || "Loose item",
+              price: +price,
+              qty: 1,
+              tax: 0,
+              discount: 0,
+            });
+        }}
+      >
+        <Field
+          label="Selling price (₹)"
+          value={price}
+          on={setPrice}
+          type="number"
+          min="0.01"
+          max="999999999999.99"
+          required
+        />
+        <Field
+          label="Item name (optional)"
+          value={name}
+          on={setName}
+          maxLength={100}
+          placeholder="Loose item"
+        />
+        <p>Appears on this bill only. Stock stays unchanged.</p>
+        <button className="primary" disabled={!(+price > 0)}>
+          Add to bill
+        </button>
+      </form>
+    </Modal>
   );
 }
 function DesignCard({
@@ -528,12 +596,12 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
           !Number.isInteger(+i.qty) ||
           +i.qty <= 0 ||
           (!receive &&
-            (+i.qty > i.available ||
+            ((!i.loose && +i.qty > i.available) ||
               +i.discount < 0 ||
               +i.discount > i.qty * i.price)),
       )
     )
-      return notify("Check the number of pairs and discount");
+      return notify("Check the quantity and discount");
     if (
       (debt && (!form.customer.trim() || paid >= total)) ||
       (!debt && !receive && paid !== total)
@@ -547,14 +615,17 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
         return notify(error.message);
       }
     }
-    const items = list.map(({ id, qty, cost, price, discount, tax }) => ({
-      id,
-      qty: +qty,
-      cost,
-      price,
-      discount: +discount,
-      tax,
-    }));
+    const items = list.map(
+      ({ id, qty, cost, price, discount, tax, loose, name }) => ({
+        ...(loose ? { loose: true, name } : {}),
+        id,
+        qty: +qty,
+        cost,
+        price,
+        discount: +discount,
+        tax,
+      }),
+    );
     save(
       receive ? "Receive" : debt ? "Credit" : "Sale",
       { ...form, method, discount: +form.discount, items, paid, total },
@@ -586,10 +657,22 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
       {list.map((r) => (
         <section className="item" key={r.id}>
           <h3>
-            {r.name} · {r.colour} · {r.size}
+            {r.name}
+            {!r.loose && (
+              <>
+                {" "}
+                · {r.colour} · {r.size}
+              </>
+            )}
           </h3>
           <p>
-            {receive ? "Pairs to add" : "Pairs"} · {r.available} in stock
+            {r.loose ? (
+              "Quantity · Loose item"
+            ) : (
+              <>
+                {receive ? "Pairs to add" : "Pairs"} · {r.available} in stock
+              </>
+            )}
           </p>
           <div className="row">
             <button
@@ -601,11 +684,11 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
               <Minus />
             </button>
             <input
-              aria-label="Pairs"
+              aria-label={r.loose ? "Quantity" : "Pairs"}
               type="number"
               min="1"
               step="1"
-              max={receive ? undefined : r.available}
+              max={receive || r.loose ? undefined : r.available}
               inputMode="numeric"
               required
               value={r.qty}
@@ -614,7 +697,7 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
             <button
               type="button"
               aria-label="Increase"
-              disabled={!receive && r.qty >= r.available}
+              disabled={!receive && !r.loose && r.qty >= r.available}
               onClick={() => update(r, "qty", +r.qty + 1)}
             >
               <Plus />
@@ -629,7 +712,8 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
           </div>
           {!receive && (
             <div className="line">
-              MRP {r.qty > 1 ? money(r.price) + " × " + r.qty : ""}
+              {r.loose ? "Price" : "MRP"}{" "}
+              {r.qty > 1 ? money(r.price) + " × " + r.qty : ""}
               <b>{money(r.price * r.qty)}</b>
             </div>
           )}

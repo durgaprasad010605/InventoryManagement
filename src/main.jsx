@@ -326,8 +326,8 @@ function App() {
               const next = !light;
               document.documentElement.classList.toggle("light", next);
               document.querySelector('meta[name="theme-color"]').content = next
-                ? "#f2f5f5"
-                : "#11151b";
+                ? "#f5f5fc"
+                : "#101224";
               L(next);
               try {
                 localStorage.setItem(
@@ -363,8 +363,8 @@ function App() {
       </main>
       <nav>
         {nav(0)}
-        {nav(1, "Bill")}
         {nav(2, "Stock")}
+        {nav(1, "Bill")}
         {nav(6)}
         <button onClick={() => toggle(!menu)}>
           <Menu />
@@ -397,35 +397,50 @@ function Home({ stats: s, rev }) {
         })}
       </small>
       <h1>Shop overview</h1>
-      <div className="tiles">
-        {[
-          ["/bill", ShoppingCart, "New bill"],
-          ["/receive", PackagePlus, "Receive stock"],
-          ["/bill?credit", HandCoins, "Give credit"],
-          ["/debts", Wallet, "Take payment"],
-        ].map(([path, I, t], i) => (
-          <Link key={t} className={"tile " + (!i ? "primary" : "")} to={path}>
-            <I />
-            {t}
+      <div className="counter">
+        <section className="sales-band">
+          <Link to="/sales" className="sales-number">
+            <span>
+              Sales today <ArrowUpRight />
+            </span>
+            <strong>{s ? money(s.today) : "—"}</strong>
           </Link>
-        ))}
+          <div className="sales-stats">
+            <Link to="/sales">
+              Pairs sold<b>{s ? s.sold : "—"}</b>
+            </Link>
+            <Link to="/sales">
+              This month<b>{s ? money(s.monthly) : "—"}</b>
+            </Link>
+            <Link to="/debts">
+              Money due<b>{s ? money(s.outstanding) : "—"}</b>
+            </Link>
+          </div>
+        </section>
+        <section className="counter-actions">
+          <Link to="/bill" className="btn primary">
+            <ShoppingCart /> New bill <ArrowUpRight />
+          </Link>
+          <Link to="/receive" className="btn">
+            <PackagePlus />
+            Receive stock
+          </Link>
+          <Link to="/bill?credit" className="btn">
+            <HandCoins />
+            Give credit
+          </Link>
+          <Link to="/debts" className="btn">
+            <Wallet />
+            Take payment
+          </Link>
+          <Link to="/stock?new" className="btn">
+            <Plus />
+            Add footwear
+          </Link>
+        </section>
       </div>
-      <h2>Today at the shop</h2>
       {s ? (
         <>
-          <div className="tiles">
-            {[
-              ["Sales today", money(s.today), 4],
-              ["Pairs sold", s.sold, 4],
-              ["This month", money(s.monthly), 4],
-              ["Money due", money(s.outstanding), 6],
-            ].map(([t, n, i]) => (
-              <Link className="panel" key={t} to={paths[i]}>
-                {t}
-                <h2>{n}</h2>
-              </Link>
-            ))}
-          </div>
           <div className="split">
             <article className="panel">
               <h2>Stock on hand</h2>
@@ -438,9 +453,9 @@ function Home({ stats: s, rev }) {
                 Out of stock <b>{s.empty}</b>
                 <ArrowUpRight />
               </Link>
-              <Link className="btn" to="/stock?new">
-                <Plus />
-                Add footwear
+              <Link className="btn" to="/stock">
+                <Boxes />
+                View inventory
               </Link>
             </article>
             <article className="panel">

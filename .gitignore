@@ -3,3 +3,4 @@ dist
 .env*
 !.env.example
 src/owner.local.json
+/supabase/clear_test_data.sql

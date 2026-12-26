@@ -16,6 +16,9 @@ try {
   );
   await db.exec(fs.readFileSync("supabase/migrations/001_shop.sql", "utf8"));
   await db.exec(fs.readFileSync("supabase/migrations/002_owner.sql", "utf8"));
+  await db.exec(
+    fs.readFileSync("supabase/migrations/003_loose_items.sql", "utf8"),
+  );
   await assert.rejects(rpc("Sale", {}), /Owner/);
   await db.exec(`insert into profiles(id,username) values('${owner}','Shop')`);
   await db.exec("set role anon");
@@ -213,6 +216,59 @@ try {
   await assert.rejects(rpc("Delete debt", { id: debt, expected: 300 }));
   await rpc("Delete debt", { id: debt, offline: true, expected: 300 });
   assert.equal(await sql("select * from debts"), undefined);
+  const loose = { id: uuid(), loose: true, price: 25, qty: 2, discount: 5 };
+  const standalone = { items: [loose], method: "UPI", paid: 45, total: 45 };
+  const before = await sql("select count(*) from stock_movements");
+  const looseId = await rpc("Sale", standalone);
+  await rpc("Sale", standalone, looseId);
+  assert.equal(await qty(), 18);
+  assert.deepEqual(await sql("select count(*) from stock_movements"), before);
+  assert.equal(Number((await sql("select sold from overview")).sold), 0);
+  const looseRow = await sql("select * from sale_items where bill=$1", [
+    looseId,
+  ]);
+  assert.equal(looseRow.variant, null);
+  assert.equal(looseRow.details.name, "Loose item");
+  const looseReport = monthly({ name: "Test" }, "2020-01", [
+    {
+      ...standalone,
+      id: looseId,
+      created: new Date().toISOString(),
+      sale_items: [looseRow],
+    },
+  ]);
+  assert.equal(looseReport.pairs, 0);
+  assert.equal(looseReport.total, 45);
+  await assert.rejects(
+    rpc("Sale", { ...standalone, items: [{ ...loose, price: -1 }] }),
+    /price/,
+  );
+  await rpc("Sale", {
+    ...bill,
+    items: [line, { ...loose, name: "Laces" }],
+    total: 990,
+    paid: 990,
+  });
+  assert.equal(await qty(), 16);
+  assert.equal(Number((await sql("select sold from overview")).sold), 2);
+  await rpc("Credit", { ...standalone, customer: "Ravi", paid: 15 });
+  assert.equal(await qty(), 16);
+  assert.equal((await sql("select * from debt_items")).variant, null);
+  if (fs.existsSync("supabase/clear_test_data.sql")) {
+    const settings = await sql("select * from business_settings");
+    await db.exec(fs.readFileSync("supabase/clear_test_data.sql", "utf8"));
+    assert.deepEqual(await sql("select * from business_settings"), settings);
+    assert.equal((await sql("select id from profiles")).id, owner);
+    for (const table of [
+      "products",
+      "inventory",
+      "sales",
+      "debt_records",
+      "stock_movements",
+      "monthly_sales_archives",
+    ])
+      assert.equal(await sql("select * from " + table), undefined);
+  }
   console.log(
     "PostgreSQL stock, sale, credit, repayment, receipt and archive checks passed",
   );

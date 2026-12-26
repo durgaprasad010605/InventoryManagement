@@ -186,6 +186,16 @@ try {
       );
     }
     await page.getByText("New bill").click();
+    await page.getByRole("button", { name: "Loose item" }).click();
+    await page.getByLabel("Selling price (₹)").fill("25");
+    await page.getByRole("button", { name: "Add to bill" }).click();
+    await page.getByText(/Loose item added/).click();
+    if (width <= 980) await page.getByText(/Review bill/).click();
+    await page.getByText("Total ₹25", { exact: true }).waitFor();
+    await page.getByLabel("Quantity", { exact: true }).fill("3");
+    await page.getByText("Total ₹75", { exact: true }).waitFor();
+    await page.getByLabel("Remove", { exact: true }).click();
+    if (width <= 980) await page.getByText(/Keep browsing/).click();
     await page.getByRole("button", { name: /Size 08/ }).click();
     if (width <= 980) await page.getByText(/Review bill/).click();
     await page.getByText("Total ₹450", { exact: true }).waitFor();

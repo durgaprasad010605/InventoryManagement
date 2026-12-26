@@ -46,8 +46,26 @@ const ownerConfig = import.meta.glob("./owner.local.json", {
   eager: true,
   import: "default",
 });
-const ownerEmail =
-  ownerConfig["./owner.local.json"]?.email ?? "owner@solestock.app";
+const ownerEmail = ["localhost", "127.0.0.1", "[::1]"].includes(
+  location.hostname,
+)
+  ? ownerConfig["./owner.local.json"]?.email
+  : undefined;
+async function hostedLogin(username, password) {
+  const response = await fetch("/.netlify/functions/owner-login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify({ username, password }),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result?.access_token || !result?.refresh_token)
+    throw Error(
+      result?.error ||
+        "Login service unavailable. Check the Netlify deployment.",
+    );
+  return db.auth.setSession(result);
+}
 const pages = [
   "Home",
   "Billing",
@@ -169,10 +187,12 @@ function Auth() {
                   throw Error(
                     "Username does not match this shop. Check your login ID.",
                   );
-                const { error } = await db.auth.signInWithPassword({
-                  email: ownerEmail,
-                  password,
-                });
+                const { error } = ownerEmail
+                  ? await db.auth.signInWithPassword({
+                      email: ownerEmail,
+                      password,
+                    })
+                  : await hostedLogin(username.trim(), password);
                 if (error)
                   throw error.code === "invalid_credentials" ||
                     error.message === "Invalid login credentials"

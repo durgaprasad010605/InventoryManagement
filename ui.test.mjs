@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 const ownerEmail = existsSync("src/owner.local.json")
   ? JSON.parse(readFileSync("src/owner.local.json", "utf8")).email
-  : "owner@solestock.app";
+  : null;
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import assert from "node:assert/strict";
@@ -33,6 +33,23 @@ try {
       await d.dismiss();
     });
     let design;
+    await page.route("**/.netlify/functions/owner-login", (route) => {
+      if (route.request().postDataJSON().password === "rejected")
+        return route.fulfill({
+          status: 401,
+          json: { error: "Username accepted. Check password." },
+        });
+      const encode = (value) =>
+        Buffer.from(JSON.stringify(value)).toString("base64url");
+      const token = [
+        encode({ alg: "HS256" }),
+        encode({ exp: Math.floor(Date.now() / 1000) + 3600, sub: "1" }),
+        "dGVzdA",
+      ].join(".");
+      return route.fulfill({
+        json: { access_token: token, refresh_token: "mock" },
+      });
+    });
     await page.route("https://test.invalid/**", (route) => {
       const path = new URL(route.request().url()).pathname.split("/").pop();
       if (
@@ -62,6 +79,7 @@ try {
           expires_in: 3600,
           token_type: "bearer",
         },
+        user: { id: "1" },
         owner_ok: true,
         profiles: { username: "shop", id: "1" },
         matches_login:

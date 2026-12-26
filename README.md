@@ -22,7 +22,7 @@ Back up the database. Keep the existing Auth account and its UUID. Set the addre
 
 ## Owner mapping and deployment
 
-The local JSON file is ignored by Git. Include it on the build machine or deploy the locally built dist folder. Without it the default is owner@solestock.app. The fixed email is visible in the browser bundle. Use a dedicated shop address for public hosting. Never put a password in this file.
+For local Vite only, keep src/owner.local.json out of Git. Local builds include this address, so do not upload them publicly. Netlify builds from GitHub without that file. In Netlify project configuration add OWNER_LOGIN_EMAIL with the confirmed owner email, plus the two public variables below. Give all three Functions access and give the public variables Builds access too. Redeploy after changes. The same-origin Netlify function passes the credentials to Supabase Auth and returns session tokens only after verifying the owner. Never store the password in Netlify.
 
 ## Run locally and deploy
 
@@ -33,7 +33,7 @@ VITE_SUPABASE_URL=
 VITE_SUPABASE_ANON_KEY=
 ```
 
-Use the project HTTPS URL and public anon or publishable key. Run `npm run dev`, open the localhost URL and enter the username and password. For Vercel use the Vite preset, the same two variables, build command `npm run build` and output directory `dist`. Open the deployed HTTPS address on the phone and add it to the home screen.
+Use the project HTTPS URL and public anon or publishable key. Run `npm run dev`, open the localhost URL and enter the username and password. Connect the repository to Netlify using netlify.toml. Open the deployed HTTPS address on the phone and add it to the home screen.
 
 In Settings enter the shop details. Choose Inclusive if prices already include tax or Exclusive to add tax during billing. Set each size's tax rate and check a sample invoice.
 

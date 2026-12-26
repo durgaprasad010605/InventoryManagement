@@ -13,9 +13,9 @@ import {
 } from "./core";
 import { money } from "../lib/shop";
 import { useLocation, Link } from "react-router-dom";
-import { report, rs, billLines } from "../lib/pdf";
+import { report, rs, billLines, billTables } from "../lib/pdf";
 function output(pdf, action) {
-  if (action === "Download") return pdf.save("SOLESTOCK.pdf");
+  if (action === "Download") return pdf.save(pdf.filename);
   if (action === "Print") pdf.autoPrint();
   const url = pdf.output("bloburl");
   if (!window.open(url, "_blank")) location.href = url;
@@ -56,7 +56,7 @@ export function Receipt(props) {
                       report(
                         bill.store,
                         debt ? "Credit receipt" : "Invoice",
-                        billLines(bill),
+                        billTables(bill, a === "Thermal"),
                         a === "Thermal",
                       ),
                       a === "Thermal" ? "Print" : a,
@@ -114,7 +114,7 @@ export function Receipt(props) {
                       report(
                         bill.store,
                         "Customer statement",
-                        rows.flatMap(billLines),
+                        rows.flatMap((b) => billTables(b)),
                       ),
                       "Download",
                     );
@@ -345,19 +345,20 @@ function Archives({ rev, run, busy, refresh }) {
 }
 function Documents({ settings, busy, run }) {
   async function generate(t) {
-    let lines = [];
+    let lines = [],
+      head;
     if (t === "Outstanding debts" || t === "Debt payments") {
       const rows = await all("debt_records", debtSelect);
       lines = rows
         .filter((r) => t === "Debt payments" || r.total > r.paid)
-        .flatMap(billLines);
+        .flatMap((b) => billTables(b));
     } else if (t === "Purchases") {
       const rows = await all(
         "stock_receipt_items",
         "*,stock_receipts(created),product_variants(size,colour,products(name))",
       );
+      head = ["Date", "Design", "Colour", "Size", "Pairs", "Cost", "Total"];
       lines = [
-        "Date | Design | Colour | Size | Pairs | Cost | Total",
         ...rows.map((r) => {
           const v = r.product_variants;
           return [
@@ -368,7 +369,7 @@ function Documents({ settings, busy, run }) {
             r.qty,
             rs(r.cost),
             rs(r.cost * r.qty),
-          ].join(" | ");
+          ];
         }),
       ];
     } else if (["Stock movements", "Adjustments"].includes(t)) {
@@ -377,6 +378,16 @@ function Documents({ settings, busy, run }) {
         "*,product_variants(size,colour,products(name))",
         (q) => (t === "Adjustments" ? q.like("reason", "Adjust%") : q),
       );
+      head = [
+        "Date",
+        "Design",
+        "Colour",
+        "Size",
+        "Reason",
+        "Before",
+        "Change",
+        "After",
+      ];
       lines = rows.map((r) => {
         const v = r.product_variants;
         return [
@@ -388,7 +399,7 @@ function Documents({ settings, busy, run }) {
           r.previous,
           r.change,
           r.updated,
-        ].join(" | ");
+        ];
       });
     } else {
       const rows = await all("catalog");
@@ -398,25 +409,33 @@ function Documents({ settings, busy, run }) {
             String(b[t === "By size" ? "size" : "category"]),
           ),
         )
-        .map((r) =>
-          [
-            r.category,
-            r.name,
-            r.colour,
-            r.size,
-            r.qty + " pairs",
-            rs(r.cost),
-            rs(r.price),
-            rs(r.worth),
-          ].join(" | "),
-        );
+        .map((r) => [
+          r.category,
+          r.name,
+          r.colour,
+          r.size,
+          r.qty + " pairs",
+          rs(r.cost),
+          rs(r.price),
+          rs(r.worth),
+        ]);
     }
     if (["By size", "Inventory", "By category"].includes(t) && lines.length)
-      lines.unshift(
-        "Category | Design | Colour | Size | Quantity | Cost | Selling | Value",
-      );
+      head = [
+        "Category",
+        "Design",
+        "Colour",
+        "Size",
+        "Pairs",
+        "Cost",
+        "MRP",
+        "Value",
+      ];
     if (!lines.length) throw Error("No records to export");
-    output(report(settings, t, lines), "Download");
+    output(
+      report(settings, t, head ? [{ head, body: lines }] : lines),
+      "Download",
+    );
   }
   return (
     <div className="tiles">

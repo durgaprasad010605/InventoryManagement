@@ -100,7 +100,12 @@ try {
           empty: 0,
           low: 0,
         },
-        categories: [{ name: "School Shoes", id: "1" }],
+        categories: [
+          { name: "Boys", id: "2" },
+          { name: "Girls", id: "3" },
+          { name: "Shoes - Belt", id: "4" },
+          { name: "School Shoes", id: "1" },
+        ],
         catalog: [
           {
             id: "1",
@@ -169,6 +174,17 @@ try {
       );
     }
     await fit();
+    if (width === 390) {
+      await page.getByLabel("Change theme").click();
+      await page.reload();
+      await page.getByText("Shop overview").waitFor();
+      assert.equal(
+        await page
+          .locator("html")
+          .evaluate((el) => el.classList.contains("light")),
+        true,
+      );
+    }
     await page.getByText("New bill").click();
     await page.getByRole("button", { name: /Size 08/ }).click();
     if (width <= 980) await page.getByText(/Review bill/).click();
@@ -177,6 +193,15 @@ try {
     await page.getByLabel("Pairs", { exact: true }).fill("2");
     await page.getByLabel("Discount (₹)").fill("50");
     await page.getByText("Total ₹850", { exact: true }).waitFor();
+    const payments = page.getByLabel("Payment method");
+    assert.deepEqual(await payments.locator("option").allTextContents(), [
+      "Cash",
+      "UPI",
+      "Split",
+    ]);
+    await payments.selectOption("Split");
+    await page.getByLabel("Cash amount (₹)").fill("300");
+    await page.getByText("₹550", { exact: true }).waitFor();
     for (const path of [
       "stock",
       "stock?new",
@@ -221,14 +246,23 @@ try {
       if (path === "stock?new") {
         await page.locator("dialog").waitFor();
         await page.getByLabel("Design name").fill("187");
-        await page.getByLabel("Pairs per new size").fill("3");
-        await page.getByText("Add all sizes").click();
-        await page.getByText("Pairs to add: 18").waitFor();
-        await page.getByText("Save design · 6 sizes").waitFor();
-        await page.getByText("Save design · 6 sizes").click();
+        const modal = page.locator("dialog");
+        await modal.getByLabel("Category").selectOption("Shoes");
+        await modal.getByLabel("Shoe style").selectOption("Belt");
+        await modal.getByLabel("MRP ₹").first().fill("189");
+        await modal.getByLabel("Black · Size 08 · Pairs to add").fill("3");
+        await modal.getByLabel("Black · Size 09 · Pairs to add").fill("7");
+        await modal.getByRole("button", { name: "White" }).click();
+        await modal.getByLabel("White · Size 08 · Pairs to add").fill("2");
+        await page.getByText("Pairs to add: 12").waitFor();
+        await page.getByText("Save design · 3 sizes").click();
         await page.getByText("Design saved", { exact: false }).click();
         assert.equal(writes.at(-1).action, "Receive");
-        assert.equal(writes.at(-1).data.items.length, 6);
+        assert.deepEqual(
+          writes.at(-1).data.items.map((i) => i.qty),
+          [3, 7, 2],
+        );
+        assert.equal(design.category, "4");
         assert.equal(writes.at(-1).data.items[0].qty, 3);
       }
     }

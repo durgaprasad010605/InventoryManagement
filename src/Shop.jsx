@@ -11,10 +11,18 @@ import {
   State,
   notify,
   uid,
-  methods,
   all,
 } from "./core";
-import { calculate, sizes, money } from "../lib/shop";
+import { calculate, sizes, money, splitPayment } from "../lib/shop";
+const groups = ["Boys", "Girls", "Shoes"];
+const shoeStyles = ["Girls", "Boys", "Belt"];
+const shoeCategory = (style) => "Shoes - " + style;
+const shoeCategories = [
+  "School Shoes",
+  "Shoes",
+  ...shoeStyles.map(shoeCategory),
+];
+const colours = ["Black", "White"];
 const Receipt = React.lazy(() =>
   import("./Records").then((m) => ({ default: m.Receipt })),
 );
@@ -35,7 +43,7 @@ export default function Shop(props) {
     receive = page === 3;
   const query = useLocation().search.slice(1);
   const [filters, F] = state({
-      status: ["Low", "Out"].includes(query) ? query : "",
+      status: query === "Out" ? query : "",
     }),
     [pageNo, P] = state(0),
     [design, D] = state(query === "new" ? {} : null),
@@ -54,7 +62,15 @@ export default function Shop(props) {
     await new Promise((r) => setTimeout(r, 200));
     function filtered(q) {
       if (page !== 2) q = q.eq("active", true);
-      for (const k of ["category", "status", "size", "colour"])
+      if (filters.category === "Shoes")
+        q = q.in(
+          "category",
+          filters.style ? [shoeCategory(filters.style)] : shoeCategories,
+        );
+      else if (filters.category) q = q.eq("category", filters.category);
+      if (filters.status)
+        q = filters.status === "Out" ? q.eq("qty", 0) : q.gt("qty", 0);
+      for (const k of ["size", "colour"])
         if (filters[k]) q = q.eq(k, filters[k]);
       if (filters.search)
         q = q.ilike("search", "%" + filters.search.trim() + "%");
@@ -138,35 +154,53 @@ export default function Shop(props) {
           {field("search", "Search design, brand, SKU or barcode")}
           {open && (
             <div className="grid2">
-              {field(
-                "category",
-                "Category",
-                cats ? cats.map((c) => c.name) : [],
-              )}
-              {field("status", "Stock", ["Available", "Low", "Out"])}
+              {field("status", "Stock", ["Available", "Out"])}
               {field("size", "Size", [...new Set(Object.values(sizes).flat())])}
-              {field("colour", "Colour")}
+              {field(
+                "colour",
+                "Colour",
+                filters.category === "Shoes" ? colours : undefined,
+              )}
               {field("sort", "Sort by", ["name", "qty", "price", "size"])}
             </div>
           )}
           <div className="chips">
-            {cats &&
-              cats.map((c) => (
+            {groups.map((name) => (
+              <button
+                key={name}
+                className={filters.category === name ? "selected" : ""}
+                onClick={() => {
+                  P(0);
+                  F({
+                    ...filters,
+                    style: "",
+                    category: filters.category === name ? "" : name,
+                  });
+                }}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+          {filters.category === "Shoes" && (
+            <div className="chips">
+              {shoeStyles.map((style) => (
                 <button
-                  key={c.id}
-                  className={filters.category === c.name ? "selected" : ""}
+                  key={style}
+                  className={filters.style === style ? "selected" : ""}
                   onClick={() => {
                     P(0);
                     F({
                       ...filters,
-                      category: filters.category === c.name ? "" : c.name,
+                      style: filters.style === style ? "" : style,
                     });
                   }}
                 >
-                  {c.name}
+                  {style}
                 </button>
               ))}
-          </div>
+            </div>
+          )}
           <State
             rows={rows}
             empty="No footwear found. Add a design or change your search."
@@ -336,9 +370,7 @@ function DesignCard({
       <Photo path={first.image} />
       <small>{[first.category, first.brand].filter(Boolean).join(" · ")}</small>
       <div className="design-title">
-        <h2>
-          {first.name} {!first.active && "(Inactive)"}
-        </h2>
+        <h2>{first.name}</h2>
         <b>
           {pairs} {pairs === 1 ? "pair" : "pairs"}
         </b>
@@ -402,7 +434,7 @@ function DesignCard({
                     }
                   >
                     <strong>Size {r.size}</strong>
-                    <small className={r.status}>{r.qty} left</small>
+                    <small className={r.qty ? "" : "Out"}>{r.qty} left</small>
                     {bill && <span>{money(r.price)}</span>}
                     {bill && selected && <b>{selected.qty} in bill</b>}
                   </button>
@@ -467,7 +499,8 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
       phone: "",
       notes: "",
     }),
-    [debt, D] = state(credit);
+    [debt, D] = state(credit),
+    [cash, setCash] = state("");
   const { tax, total } = calculate(
     receive ? [] : list,
     form.discount,
@@ -506,6 +539,14 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
       (!debt && !receive && paid !== total)
     )
       return notify("Check customer, payment and balance");
+    let method = form.method;
+    if (!receive && method === "Split") {
+      try {
+        method = splitPayment(paid, cash);
+      } catch (error) {
+        return notify(error.message);
+      }
+    }
     const items = list.map(({ id, qty, cost, price, discount, tax }) => ({
       id,
       qty: +qty,
@@ -516,8 +557,9 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
     }));
     save(
       receive ? "Receive" : debt ? "Credit" : "Sale",
-      { ...form, discount: +form.discount, items, paid, total },
+      { ...form, method, discount: +form.discount, items, paid, total },
       (id) => {
+        setCash("");
         S({
           discount: 0,
           method: "Cash",
@@ -629,7 +671,7 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
                 value={debt ? "Credit" : "Paid sale"}
                 on={(v) => D(v === "Credit")}
               />
-              {field("method", "Payment method", "text", methods)}
+
               {debt ? (
                 <>
                   {field("customer", "Customer name")}
@@ -648,6 +690,38 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
               )}
             </>
           )}
+          {!receive && (
+            <>
+              {field("method", "Payment method", "text", [
+                "Cash",
+                "UPI",
+                "Split",
+              ])}
+              {form.method === "Split" && (
+                <>
+                  <Field
+                    label="Cash amount (₹)"
+                    type="number"
+                    min="0.01"
+                    required
+                    value={cash}
+                    on={setCash}
+                  />
+                  <div className="line">
+                    UPI amount
+                    <b>
+                      {+cash > 0 && +cash < paid
+                        ? money(
+                            (Math.round(paid * 100) - Math.round(cash * 100)) /
+                              100,
+                          )
+                        : "Enter cash share"}
+                    </b>
+                  </div>
+                </>
+              )}
+            </>
+          )}
           <button disabled={busy || !settings} className="primary">
             {receive ? "Receive stock" : debt ? "Save credit" : "Confirm sale"}
           </button>
@@ -661,9 +735,35 @@ function Design({ item, cats, close, save, busy, run, refresh }) {
   const [designKey] = state(uid),
     [stockKey] = state(uid);
   const [pending, setPending] = state(null);
-  const [sameCount, setSame] = state("");
+  const [style, setStyle] = state(
+    shoeStyles.find((v) => shoeCategory(v) === item.category) ||
+      (["School Shoes", "Shoes"].includes(item.category) ? "" : "Girls"),
+  );
+  const initialGroup = shoeCategories.includes(item.category)
+    ? "Shoes"
+    : item.category || "Boys";
   async function persist() {
-    const data = { ...form, id: item.product, items };
+    const name =
+      form.category === "Shoes" ? shoeCategory(style) : form.category;
+    const category =
+      cats.find((c) => c.name === name) ||
+      (await read(
+        db
+          .from("categories")
+          .upsert({ name }, { onConflict: "name" })
+          .select("id")
+          .single(),
+      ));
+    const data = {
+      ...form,
+      category: category.id,
+      id: item.product,
+      items: items.map((r) => ({
+        ...r,
+        price: r.id || r.customPrice ? r.price : form.price,
+        cost: r.id || r.customCost ? r.cost : form.cost,
+      })),
+    };
     const request = pending || data;
     const additions = request.items.filter((r) => Number(r.added) > 0);
     const product = await read(
@@ -698,22 +798,16 @@ function Design({ item, cats, close, save, busy, run, refresh }) {
   }
   const [form, S] = state({
     ...item,
-    category: cats.find((c) => c.name === item.category)?.id || cats[0]?.id,
-    sizing: item.sizing || "Kids",
-    active: item.active ?? true,
+    category: initialGroup,
+    sizing: item.sizing || "Boys",
+    active: true,
     colour: item.colour || "Black",
     cost: item.cost ?? 0,
     price: item.price ?? 0,
-    tax: item.tax ?? 0,
-    minimum: item.minimum ?? 2,
+    tax: 0,
+    minimum: 0,
   });
-  useEffect(() => {
-    if (
-      cats.find((c) => c.id === form.category)?.name === "School Shoes" &&
-      !["White", "Black"].includes(form.colour)
-    )
-      S((s) => ({ ...s, colour: "Black" }));
-  }, [form.category]);
+
   const [items, T] = state([]),
     [extra, E] = state(false);
   const old = useRows(
@@ -739,27 +833,25 @@ function Design({ item, cats, close, save, busy, run, refresh }) {
     ...sizes[form.sizing],
     ...(extra && form.sizing === "Boys" ? ["11", "12"] : []),
   ];
-  function add(arr) {
-    if (!form.colour.trim()) return notify("Enter colour");
-    T([
-      ...items,
-      ...arr
-        .filter(
-          (size) =>
-            !items.some(
-              (i) => i.size === size && i.colour === form.colour.trim(),
-            ),
-        )
-        .map((size) => ({
+  function countSize(size, value) {
+    const match = items.find(
+      (r) => r.colour === form.colour && r.size === size,
+    );
+    if (match) {
+      if (!match.id && value === "") T(items.filter((i) => i !== match));
+      else T(items.map((i) => (i === match ? { ...i, added: value } : i)));
+    } else if (value !== "")
+      T([
+        ...items,
+        {
           ...form,
-          colour: form.colour.trim(),
           size,
           sku: uid().slice(0, 10).toUpperCase(),
           barcode: "",
           id: null,
-          added: sameCount,
-        })),
-    ]);
+          added: value,
+        },
+      ]);
   }
   return (
     <Modal title={item.product ? "Edit design" : "Add footwear"} close={close}>
@@ -774,120 +866,194 @@ function Design({ item, cats, close, save, busy, run, refresh }) {
           </button>
         </>
       ) : (
-        <fieldset disabled={busy}>
+        <fieldset disabled={busy || !old}>
           {field("name", "Design name")}
           <div className="grid2">
-            {field("category", "Category", cats)}
-            {field("brand", "Brand")}
-            {field("sizing", "Size range", Object.keys(sizes))}
             <Field
-              label="Status"
-              value={form.active ? "Active" : "Inactive"}
-              options={["Active", "Inactive"]}
-              on={(v) => S({ ...form, active: v === "Active" })}
+              label="Category"
+              disabled={items.some((i) => !colours.includes(i.colour))}
+              options={
+                groups.includes(initialGroup)
+                  ? groups
+                  : [...groups, initialGroup]
+              }
+              value={form.category}
+              on={(v) =>
+                S({
+                  ...form,
+                  category: v,
+                  colour:
+                    v === "Shoes" && !colours.includes(form.colour)
+                      ? "Black"
+                      : form.colour,
+                  sizing: items.length
+                    ? form.sizing
+                    : v === "Shoes"
+                      ? "Kids"
+                      : v,
+                })
+              }
+            />
+            {form.category === "Shoes" && (
+              <Field
+                label="Shoe style"
+                options={
+                  style
+                    ? shoeStyles
+                    : [{ id: "", name: "Choose style" }, ...shoeStyles]
+                }
+                value={style}
+                on={setStyle}
+              />
+            )}
+            <Field
+              label="Size range"
+              options={Object.keys(sizes)}
+              value={form.sizing}
+              disabled={items.length > 0}
+              on={(v) => S({ ...form, sizing: v })}
             />
           </div>
-          {field("description", "Description")}
-          <label>
-            Photo
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => {
-                const file = e.target.files[0];
-                if (file)
-                  run(async () => {
-                    const path = uid();
-                    await read(db.storage.from("footwear").upload(path, file));
-                    S((s) => ({ ...s, image: path }));
-                  }, "Photo uploaded");
-              }}
-            />
-          </label>
-          <h2>Add sizes</h2>
-          <p>
-            Enter the MRP and pairs per size, then choose sizes below. You can
-            change each count separately.
-          </p>
+          <details>
+            <summary>Brand, photo & description</summary>
+            {field("brand", "Brand")}
+            {field("description", "Description")}
+            <label>
+              Photo
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => {
+                  const file = e.target.files[0];
+                  if (file)
+                    run(async () => {
+                      const path = uid();
+                      await read(
+                        db.storage.from("footwear").upload(path, file),
+                      );
+                      S((s) => ({ ...s, image: path }));
+                    }, "Photo uploaded");
+                }}
+              />
+            </label>
+          </details>
           <div className="grid2">
             {field(
-              "colour",
-              "Colour",
-              cats.find((c) => c.id === form.category)?.name === "School Shoes"
-                ? ["Black", "White"]
-                : undefined,
+              "cost",
+              item.product ? "New sizes · Purchase ₹" : "Purchase ₹",
+              null,
+              "number",
             )}
-            {field("cost", "Purchase ₹", null, "number")}
-            {field("price", "MRP ₹", null, "number")}
-            {field("tax", "Tax %", null, "number")}
-            {field("minimum", "Low stock at", null, "number")}
+            {field(
+              "price",
+              item.product ? "New sizes · MRP ₹" : "MRP ₹",
+              null,
+              "number",
+            )}
           </div>
-          <Field
-            label="Pairs per new size"
-            type="number"
-            inputMode="numeric"
-            step="1"
-            placeholder="0"
-            value={sameCount}
-            on={setSame}
-          />
+          <h2>Pairs by size</h2>
+          <div className="chips">
+            {[...new Set([...colours, ...items.map((r) => r.colour)])].map(
+              (c) => (
+                <button
+                  key={c}
+                  className={form.colour === c ? "selected" : ""}
+                  onClick={() => S({ ...form, colour: c })}
+                >
+                  {c}
+                </button>
+              ),
+            )}
+          </div>
+          {form.category !== "Shoes" && field("colour", "Colour")}
+          <p>Enter pairs for each size. Leave unused sizes blank.</p>
           {form.sizing === "Boys" && (
             <button onClick={() => E(!extra)}>
               {extra ? "Hide" : "Show"} sizes 11 and 12
             </button>
           )}
-          <div className="row">
-            {range.map((size) => (
-              <button key={size} onClick={() => add([size])}>
-                {size}
-              </button>
-            ))}
-            <button onClick={() => add(range)}>Add all sizes</button>
+          <div className="size-grid">
+            {[
+              ...new Set([
+                ...range,
+                ...items
+                  .filter((i) => i.colour === form.colour)
+                  .map((i) => i.size),
+              ]),
+            ].map((size) => {
+              const row = items.find(
+                (r) => r.size === size && r.colour === form.colour,
+              );
+              return (
+                <label key={size}>
+                  Size {size}
+                  {row?.id && <small>{row.qty} left</small>}
+                  <input
+                    disabled={
+                      !form.colour?.trim() || form.colour !== form.colour.trim()
+                    }
+                    aria-label={
+                      form.colour + " · Size " + size + " · Pairs to add"
+                    }
+                    type="number"
+                    inputMode="numeric"
+                    step="1"
+                    min="0"
+                    placeholder="–"
+                    value={row?.added ?? ""}
+                    onChange={(e) => countSize(size, e.target.value)}
+                  />
+                </label>
+              );
+            })}
           </div>
-          {items.map((r, j) => (
-            <section className="stock-entry" key={j}>
-              <Field
-                label={
-                  r.colour +
-                  " · Size " +
-                  r.size +
-                  " · Pairs to add" +
-                  (r.id ? " (" + r.qty + " in stock)" : "")
-                }
-                type="number"
-                inputMode="numeric"
-                step="1"
-                placeholder="0"
-                value={r.added ?? ""}
-                on={(v) =>
-                  T(items.map((a) => (a === r ? { ...a, added: v } : a)))
-                }
-              />
-              <details>
-                <summary>MRP {money(r.price)} · Edit details</summary>
-                <div className="grid2">
-                  {["sku", "barcode", "cost", "price", "minimum", "tax"].map(
-                    (k, i) => (
+          {!!items.length && (
+            <details>
+              <summary>Individual prices & barcodes</summary>
+              {items.map((r, j) => (
+                <section key={j} className="stock-entry">
+                  <strong>
+                    {r.colour} · Size {r.size}
+                  </strong>
+                  <div className="grid2">
+                    {["sku", "barcode", "cost", "price"].map((k, i) => (
                       <Field
                         key={k}
                         label={k === "price" ? "MRP ₹" : k}
                         type={i > 1 ? "number" : "text"}
-                        value={r[k]}
+                        value={
+                          !r.id &&
+                          ((k === "price" && !r.customPrice) ||
+                            (k === "cost" && !r.customCost))
+                            ? form[k]
+                            : r[k]
+                        }
                         on={(v) =>
-                          T(items.map((a) => (a === r ? { ...a, [k]: v } : a)))
+                          T(
+                            items.map((a) =>
+                              a === r
+                                ? {
+                                    ...a,
+                                    [k]: v,
+                                    customPrice: a.customPrice || k === "price",
+                                    customCost: a.customCost || k === "cost",
+                                  }
+                                : a,
+                            ),
+                          )
                         }
                       />
-                    ),
+                    ))}
+                  </div>
+                  {!r.id && (
+                    <button onClick={() => T(items.filter((a) => a !== r))}>
+                      Remove
+                    </button>
                   )}
-                </div>
-                {!r.id && (
-                  <button onClick={() => T(items.filter((a) => a !== r))}>
-                    Remove
-                  </button>
-                )}
-              </details>
-            </section>
-          ))}
+                </section>
+              ))}
+            </details>
+          )}
           <h3>
             Pairs to add: {items.reduce((s, r) => s + Number(r.added || 0), 0)}
           </h3>
@@ -898,8 +1064,11 @@ function Design({ item, cats, close, save, busy, run, refresh }) {
               !old ||
               !items.length ||
               !form.name?.trim() ||
+              (form.category === "Shoes" && !style) ||
               items.some(
                 (i) =>
+                  !i.colour.trim() ||
+                  i.colour !== i.colour.trim() ||
                   !i.sku.trim() ||
                   !Number.isInteger(Number(i.added || 0)) ||
                   Number(i.added) < 0,

@@ -148,7 +148,7 @@ function Auth() {
   }, []);
   const owner = useRows(
     async () => (session ? read(db.rpc("owner_ok")) : false),
-    [session],
+    [session?.user.id],
   );
   if (session && owner)
     return (
@@ -248,7 +248,9 @@ function App() {
   const location = useLocation(),
     page = Math.max(0, paths.indexOf(location.pathname)),
     [menu, toggle] = useState(false),
-    [light, L] = useState(false),
+    [light, L] = useState(() =>
+      document.documentElement.classList.contains("light"),
+    ),
     [rev, R] = useState(0),
     [cart, C] = useState([]);
   const refresh = () => R((x) => x + 1),
@@ -318,7 +320,25 @@ function App() {
           <button aria-label="Refresh" onClick={refresh}>
             <RefreshCw />
           </button>
-          <button aria-label="Change theme" onClick={() => L(!light)}>
+          <button
+            aria-label="Change theme"
+            onClick={() => {
+              const next = !light;
+              document.documentElement.classList.toggle("light", next);
+              document.querySelector('meta[name="theme-color"]').content = next
+                ? "#f2f5f5"
+                : "#11151b";
+              L(next);
+              try {
+                localStorage.setItem(
+                  "solestock.theme",
+                  next ? "light" : "dark",
+                );
+              } catch {
+                notify("Browser settings prevent saving the theme");
+              }
+            }}
+          >
             {light ? <Moon /> : <Sun />}
           </button>
         </header>
@@ -414,15 +434,10 @@ function Home({ stats: s, rev }) {
                 {s.designs} {s.designs === 1 ? "design" : "designs"} ·{" "}
                 {s.variants} {s.variants === 1 ? "variant" : "variants"}
               </p>
-              {[
-                ["Low", s.low],
-                ["Out", s.empty],
-              ].map(([t, n]) => (
-                <Link className="line" to={"/stock?" + t} key={t}>
-                  {t === "Low" ? "Low stock" : "Out of stock"} <b>{n}</b>
-                  <ArrowUpRight />
-                </Link>
-              ))}
+              <Link className="line" to="/stock?Out">
+                Out of stock <b>{s.empty}</b>
+                <ArrowUpRight />
+              </Link>
               <Link className="btn" to="/stock?new">
                 <Plus />
                 Add footwear
@@ -501,24 +516,19 @@ function Username({ busy, run }) {
     </>
   );
 }
-function Preferences({ settings, cats, run, busy, refresh }) {
+function Preferences({ settings, run, busy, refresh }) {
   const bytes = useRows(() => read(db.rpc("database_bytes")), []);
-  const [info, S] = useState({}),
-    [name, N] = useState(""),
-    [id, I] = useState("");
+  const [info, S] = useState({});
   return (
     <div className="split">
       <section className="panel">
         <Username busy={busy} run={run} />
         <h2>Receipt details</h2>
         {settings &&
-          ["name", "address", "phone", "GSTIN", "treatment"].map((k) => (
+          ["name", "address", "phone", "GSTIN"].map((k) => (
             <Field
               key={k}
-              label={k === "treatment" ? "Tax in selling prices" : k}
-              options={
-                k === "treatment" ? ["Exclusive", "Inclusive"] : undefined
-              }
+              label={k}
               value={info[k] ?? settings[k]}
               on={(v) => S({ ...info, [k]: v })}
             />
@@ -542,36 +552,7 @@ function Preferences({ settings, cats, run, busy, refresh }) {
         </button>
       </section>
       <section className="panel">
-        <h2>Categories</h2>
-        {cats && (
-          <Field
-            label="Choose category"
-            options={[{ id: "", name: "Add new" }, ...cats]}
-            value={id}
-            on={(v) => {
-              I(v);
-              N(cats.find((c) => c.id === v)?.name || "");
-            }}
-          />
-        )}
-        <Field label="Name" value={name} on={N} />
-        <button
-          disabled={busy || !name.trim()}
-          onClick={() =>
-            run(async () => {
-              await read(
-                db
-                  .from("categories")
-                  .upsert({ ...(id ? { id } : {}), name: name.trim() }),
-              );
-              N("");
-              I("");
-              refresh();
-            }, "Category saved")
-          }
-        >
-          Save category
-        </button>
+        <h2>Storage</h2>
         {Number(bytes) > 0 && (
           <p>Database used · {(bytes / 1048576).toFixed(1)} MB</p>
         )}

@@ -35,14 +35,13 @@ VITE_SUPABASE_ANON_KEY=
 
 Use the project HTTPS URL and public anon or publishable key. Run `npm run dev`, open the localhost URL and enter the username and password. Connect the repository to Netlify using netlify.toml. Open the deployed HTTPS address on the phone and add it to the home screen.
 
-In Settings enter the shop details. Choose Inclusive if prices already include tax or Exclusive to add tax during billing. Set each size's tax rate and check a sample invoice.
+Set shop details in Settings. The theme switch remembers the selected mode in this browser. New designs use zero tax. Historic bills and previously configured item rates are preserved.
 
 ## Daily use
 
-- Choose Add footwear. Set the name, category, size group, purchase and selling prices, tax and colour before tapping the sizes. Repeat for a second colour. Expand rows to change individual prices, SKU or barcode. Save the design.
-- When adding footwear, enter pairs per new size before selecting sizes. Change individual counts as needed. Saving creates the design and then records stock as a receipt. If the second step fails, retry in the same dialog.
+- Choose Add footwear → Boys, Girls or Shoes. Under Shoes choose Girls, Boys or Belt and select Black or White. Choose the size range, purchase price and MRP. Enter counts separately in each size box. Switch colours to add more sizes. Blank sizes are skipped. Saving creates the design and then records stock as a receipt. If the second step fails, retry in the same dialog.
 - Inventory groups colours and sizes under each design. Tap Add pairs, enter counts beside the sizes and tap Save stock. For a delivery across multiple designs or a changed purchase cost use Receive stock. Review quantities and purchase prices and tap Receive stock once. Both actions increase existing counts immediately.
-- Tap New bill, search for a design and tap the size under its colour. Review bill opens the cart on phones. The listed selling price is the MRP. Enter a single rupee discount per line, e.g. two pairs at ₹450 with ₹50 off come to ₹850 before any separately configured tax. Paid sales record the full amount. On a network interruption check Sales history or Debts before rebuilding the transaction.
+- Tap New bill, search for a design and tap the size under its colour. Review bill opens the cart on phones. The listed selling price is the MRP. Enter a single rupee discount per line, e.g. two pairs at ₹450 with ₹50 off come to ₹850 before any separately configured tax. Paid sales record the full amount. Choose Cash, UPI or Split. For Split enter the cash portion and check the calculated UPI remainder. Both amounts are stored in the receipt payment method and counted separately in monthly totals. On a network interruption check Sales history or Debts before rebuilding the transaction.
 - For credit tap Give credit, enter the customer name and initial payment, and save. Use a consistent phone number to distinguish customers with the same name. Take payment opens Debts. Select a receipt to record a repayment, download the detailed PDF or print it. Repayments never change stock. Save a copy offline before manually deleting a debt.
 - Use Inventory → Adjust stock to enter an actual count or record a change. Return adds stock only. It does not issue a monetary refund.
 - Use More to open history, PDF documents, archives or settings. Sales figures exclude credit transactions. Days and months use India time.

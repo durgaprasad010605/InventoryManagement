@@ -1,9 +1,9 @@
 import { PGlite } from "@electric-sql/pglite";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { monthly, billLines, report } from "./lib/pdf.js";
+import { monthly, billTables, report } from "./lib/pdf.js";
 import { verify, clearMonth } from "./lib/archive.js";
-import { sizes, calculate } from "./lib/shop.js";
+import { sizes, calculate, splitPayment, paymentParts } from "./lib/shop.js";
 const db = new PGlite();
 const uuid = () => crypto.randomUUID();
 const owner = uuid();
@@ -123,6 +123,45 @@ try {
     "select to_jsonb(s.*)||jsonb_build_object('sale_items',(select jsonb_agg(i.*) from sale_items i)) as bill from sales s",
   );
   const { pdf, summary } = monthly({ name: "Footwear" }, "2020-01", [b.bill]);
+  const mixed = splitPayment(945, 300.5);
+  assert.deepEqual(paymentParts(mixed, 94500), [
+    ["Cash", 30050],
+    ["UPI", 64450],
+  ]);
+  assert.throws(() => splitPayment(945, 945));
+  assert.throws(() => splitPayment(945, -1));
+  const many = Array.from({ length: 25 }, () => ({
+    ...b.bill,
+    id: uuid(),
+    method: mixed,
+  }));
+  const multi = monthly({ name: "Footwear" }, "2020-01", many);
+  assert.ok(multi.pdf.getNumberOfPages() > 1);
+  assert.ok(
+    multi.pdf.output().includes("Method Cash") &&
+      multi.pdf.output().includes("Method UPI"),
+  );
+  await verify(
+    new Uint8Array(multi.pdf.output("arraybuffer")),
+    many,
+    multi.summary,
+    multi.pdf.getNumberOfPages(),
+  );
+  const long = report({ name: "Test" }, "Inventory", [
+    {
+      head: ["Design", "Pairs"],
+      body: many.flatMap(() => Array(5).fill(["School shoe", 2])),
+    },
+  ]);
+  assert.equal(
+    long.output().split("(Design)").length - 1,
+    long.getNumberOfPages(),
+  );
+  assert.ok(
+    report({ name: "Shop" }, "Invoice", billTables(b.bill, true), true)
+      .output()
+      .includes("Amount"),
+  );
   const bytes = Buffer.from(pdf.output("arraybuffer"));
   const digest = await verify(bytes, [b.bill], summary, pdf.getNumberOfPages());
   const path = "2020-01-" + uuid() + ".pdf";
@@ -169,7 +208,7 @@ try {
     "select to_jsonb(s.*)||jsonb_build_object('debt_items',(select jsonb_agg(i.*) from debt_items i),'debt_payments',(select jsonb_agg(p.*) from debt_payments p)) as bill from debt_records s",
   );
   assert.ok(
-    report(d.bill.store, "Debt", billLines(d.bill)).output().includes("Ravi"),
+    report(d.bill.store, "Debt", billTables(d.bill)).output().includes("Ravi"),
   );
   await assert.rejects(rpc("Delete debt", { id: debt, expected: 300 }));
   await rpc("Delete debt", { id: debt, offline: true, expected: 300 });

@@ -273,6 +273,7 @@ function App() {
       await all(
         "catalog",
         "id,name,category,brand,sizing,active,size,colour,price,tax,qty",
+        (q) => q.gt("qty", 0),
       ),
     );
     const variants = designs.flat();
@@ -280,7 +281,6 @@ function App() {
       ...stats,
       designs: designs.length,
       variants: variants.length,
-      empty: variants.filter((r) => r.qty === 0).length,
     };
   }, [rev, page]);
   const props = {
@@ -464,10 +464,7 @@ function Home({ stats: s, rev }) {
                 {s.designs} {s.designs === 1 ? "design" : "designs"} ·{" "}
                 {s.variants} {s.variants === 1 ? "variant" : "variants"}
               </p>
-              <Link className="line" to="/stock?Out">
-                Out of stock <b>{s.empty}</b>
-                <ArrowUpRight />
-              </Link>
+
               <Link className="btn" to="/stock">
                 <Boxes />
                 View inventory

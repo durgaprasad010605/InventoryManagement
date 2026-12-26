@@ -1,5 +1,5 @@
 import React, { useState as state, useEffect } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Plus, Minus, ShoppingCart, ListFilter, Trash2 } from "lucide-react";
 import {
   db,
@@ -49,9 +49,7 @@ export default function Shop(props) {
     bill = page === 1,
     receive = page === 3;
   const query = useLocation().search.slice(1);
-  const [filters, F] = state({
-      status: query === "Out" ? query : "",
-    }),
+  const [filters, F] = state({}),
     [pageNo, P] = state(0),
     [design, D] = state(query === "new" ? {} : null),
     [adjust, A] = state(null),
@@ -70,6 +68,7 @@ export default function Shop(props) {
     await new Promise((r) => setTimeout(r, 200));
     function filtered(q) {
       if (page !== 2) q = q.eq("active", true);
+      if (bill) q = q.gt("qty", 0);
       if (filters.category === "Shoes")
         q = q.in(
           "category",
@@ -84,13 +83,14 @@ export default function Shop(props) {
       return q;
     }
     // Collect all matching product IDs before pagination, including older duplicate designs.
-    const ids = new Map();
+    const ids = new Map(),
+      stocked = new Set();
     for (let start = 0; ; start += 500) {
       const batch = await read(
         filtered(
           db
             .from("catalog")
-            .select("product,name,brand,category,active,sizing"),
+            .select("product,name,brand,category,active,sizing,qty"),
         )
           .order(filters.sort || "name")
           .order("product")
@@ -101,10 +101,11 @@ export default function Shop(props) {
         const key = groupKey(row);
         if (!ids.has(key)) ids.set(key, new Set());
         ids.get(key).add(row.product);
+        if (row.qty > 0) stocked.add(key);
       }
       if (batch.length < 500) break;
     }
-    const keys = [...ids.keys()];
+    const keys = [...ids.keys()].filter((key) => receive || stocked.has(key));
     const start = pageNo * 20;
     const chosen = filters.status ? keys : keys.slice(start, start + 20);
     const products = chosen.flatMap((k) => [...ids.get(k)]);
@@ -119,6 +120,7 @@ export default function Shop(props) {
     const grouped = new Map(
       groupedCatalog(variants).map((group) => [groupKey(group[0]), group]),
     );
+    // Inventory retains the full size run for Add pairs, but only stocked designs get a card.
     const visible = chosen
       .map((key) =>
         (grouped.get(key) || []).filter(
@@ -127,7 +129,7 @@ export default function Shop(props) {
             (filters.status === "Out" ? r.qty === 0 : r.qty > 0),
         ),
       )
-      .filter((g) => g.length);
+      .filter((g) => g.length && (receive || g.some((r) => r.qty > 0)));
     return filters.status ? visible.slice(start, start + 20) : visible;
   }, [filters, pageNo, rev, page]);
   function field(k, label, options) {
@@ -170,6 +172,11 @@ export default function Shop(props) {
                 Add footwear
               </button>
             )}
+            {page === 2 && (
+              <Link className="btn" to="/receive">
+                Restock
+              </Link>
+            )}
             <button onClick={() => O(!open)}>
               <ListFilter />
               Filters
@@ -188,7 +195,7 @@ export default function Shop(props) {
           {field("search", "Search design, brand, SKU or barcode")}
           {open && (
             <div className="grid2">
-              {field("status", "Stock", ["Available", "Out"])}
+              {receive && field("status", "Stock", ["Available", "Out"])}
               {field("size", "Size", [...new Set(Object.values(sizes).flat())])}
               {field(
                 "colour",
@@ -237,7 +244,11 @@ export default function Shop(props) {
           )}
           <State
             rows={rows}
-            empty="No footwear found. Add a design or change your search."
+            empty={
+              receive
+                ? "No footwear found. Add a design or change your search."
+                : "No matching pairs in stock. Use Receive stock to add pairs."
+            }
           />
           <div className="products">
             {rows &&
@@ -430,7 +441,7 @@ function LooseItem({ add, close }) {
 function DesignCard({
   drafts,
   setDrafts,
-  group,
+  group: fullGroup,
   bill,
   receive,
   add,
@@ -441,14 +452,16 @@ function DesignCard({
   save,
   busy,
 }) {
-  const first = group[0];
+  const stocked = fullGroup.filter((r) => r.qty > 0);
+  const first = receive ? fullGroup[0] : stocked[0];
   const originals = [
     ...new Map(
-      group.flatMap((r) => r.parts).map((p) => [p.product, p]),
+      stocked.flatMap((r) => r.parts).map((p) => [p.product, p]),
     ).values(),
   ];
   const counts = drafts[first.product] ?? {};
   const adding = !!drafts[first.product];
+  const group = adding || receive ? fullGroup : stocked;
   const change = (values) =>
     setDrafts((prev) => ({ ...prev, [first.product]: values }));
   const toggle = (on) => change(on ? {} : undefined);
@@ -513,6 +526,12 @@ function DesignCard({
           <div className="size-grid">
             {group
               .filter((r) => r.colour === colour)
+              .sort(
+                (a, b) =>
+                  Number(a.size) - Number(b.size) ||
+                  Number(!a.qty) - Number(!b.qty) ||
+                  b.price - a.price,
+              )
               .map((r) => {
                 const selected = list.find((i) => i.id === r.id);
                 if (receive || adding)
@@ -524,7 +543,14 @@ function DesignCard({
                         <small>{money(r.price)}</small>
                       )}
                       <input
-                        aria-label={"Pairs to add · " + colour + " · " + r.size}
+                        aria-label={
+                          "Pairs to add · " +
+                          colour +
+                          " · " +
+                          r.size +
+                          " · MRP " +
+                          money(r.price)
+                        }
                         type="number"
                         inputMode="numeric"
                         min="0"

@@ -403,7 +403,9 @@ function Documents({ settings, busy, run }) {
         ];
       });
     } else {
-      const rows = groupedCatalog(await all("catalog")).flat();
+      const rows = groupedCatalog(
+        await all("catalog", "*", (q) => q.gt("qty", 0)),
+      ).flat();
       lines = rows
         .sort((a, b) =>
           String(a[t === "By size" ? "size" : "category"]).localeCompare(

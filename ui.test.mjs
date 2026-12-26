@@ -32,7 +32,8 @@ try {
       dialogs.push(d.message());
       await d.dismiss();
     });
-    let design;
+    let design,
+      restocked = 0;
     await page.route("**/.netlify/functions/owner-login", (route) => {
       if (route.request().postDataJSON().password === "rejected")
         return route.fulfill({
@@ -68,6 +69,9 @@ try {
       if (path === "transact") {
         const request = route.request().postDataJSON();
         writes.push(request);
+        if (request.action === "Receive")
+          restocked +=
+            request.data.items.find((i) => i.id === "sold")?.qty || 0;
         if (request.action === "Design") design = request.data;
         return route.fulfill({ json: "product-1" });
       }
@@ -136,6 +140,26 @@ try {
         },
       );
       data.catalog[0].qty = 8;
+      data.catalog.push(
+        {
+          ...data.catalog[0],
+          id: "old",
+          product: "old-mrp",
+          price: 349,
+          qty: 0,
+        },
+        { ...data.catalog[0], id: "unused", size: "11", qty: 0 },
+        {
+          ...data.catalog[0],
+          id: "sold",
+          name: "Sold design",
+          product: "sold-design",
+          size: "12",
+          qty: restocked,
+        },
+      );
+      if (new URL(route.request().url()).searchParams.get("qty") === "gt.0")
+        data.catalog = data.catalog.filter((r) => r.qty > 0);
       data.catalog.push({
         ...data.catalog[0],
         id: "4",
@@ -255,8 +279,16 @@ try {
           1,
         );
         await page.getByText("12 left", { exact: true }).waitFor();
+        assert.equal(await page.getByText("0 left").count(), 0);
+        assert.equal(await page.getByText(/₹349/).count(), 0);
         await page.getByText("Add pairs").click();
-        await page.getByLabel("Pairs to add · Black · 08").fill("3");
+        await page.getByText("₹349", { exact: true }).waitFor();
+        await page.getByLabel("Pairs to add · Black · 11").waitFor();
+        const currentPrice = page
+          .getByLabel("Pairs to add · Black · 08")
+          .first();
+        assert.match(await currentPrice.getAttribute("aria-label"), /₹450/);
+        await currentPrice.fill("3");
         await page.getByLabel("Pairs to add · White · 10").fill("7");
         await page.getByText("Save stock").click();
         await page.getByText("Receive saved").click();
@@ -271,13 +303,21 @@ try {
         await page.waitForTimeout(150);
       }
       if (path === "receive") {
+        await page.getByLabel("Pairs to add · Black · 12").fill("5");
         await page.getByLabel("Pairs to add · Black · 09").fill("12");
         if (width <= 980) await page.getByText(/Review receipt/).click();
         await page
           .getByRole("button", { name: "Receive stock", exact: true })
           .click();
         await page.getByText("Receive saved").click();
-        assert.equal(writes.at(-1).data.items[0].qty, 12);
+        assert.equal(
+          writes.at(-1).data.items.find((i) => i.id === "2").qty,
+          12,
+        );
+        await page.evaluate(() => (location.hash = "/stock"));
+        await page.getByText("Sold design", { exact: true }).waitFor();
+        await page.getByText("5 left", { exact: true }).waitFor();
+        assert.equal(await page.getByText("0 left").count(), 0);
         assert.deepEqual(dialogs, []);
       }
       if (path === "stock?new") {

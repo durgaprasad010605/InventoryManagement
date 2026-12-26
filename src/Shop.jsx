@@ -14,6 +14,13 @@ import {
   all,
 } from "./core";
 import { calculate, sizes, money, splitPayment } from "../lib/shop";
+import {
+  designKey as groupKey,
+  groupedCatalog,
+  planDesign,
+  adjustment,
+  checkoutRows,
+} from "../lib/inventory";
 const groups = ["Boys", "Girls", "Shoes"];
 const shoeStyles = ["Girls", "Boys", "Belt"];
 const shoeCategory = (style) => "Shoes - " + style;
@@ -69,39 +76,59 @@ export default function Shop(props) {
           filters.style ? [shoeCategory(filters.style)] : shoeCategories,
         );
       else if (filters.category) q = q.eq("category", filters.category);
-      if (filters.status)
-        q = filters.status === "Out" ? q.eq("qty", 0) : q.gt("qty", 0);
+
       for (const k of ["size", "colour"])
         if (filters[k]) q = q.eq(k, filters[k]);
       if (filters.search)
         q = q.ilike("search", "%" + filters.search.trim() + "%");
       return q;
     }
-    // Page by design ID before loading variants so a size run never splits.
-    const ids = new Set();
-    for (let start = 0; ids.size < (pageNo + 1) * 20; start += 500) {
+    // Collect all matching product IDs before pagination, including older duplicate designs.
+    const ids = new Map();
+    for (let start = 0; ; start += 500) {
       const batch = await read(
-        filtered(db.from("catalog").select("product"))
+        filtered(
+          db
+            .from("catalog")
+            .select("product,name,brand,category,active,sizing"),
+        )
           .order(filters.sort || "name")
           .order("product")
           .order("id")
           .range(start, start + 499),
       );
-      for (const row of batch) ids.add(row.product);
+      for (const row of batch) {
+        const key = groupKey(row);
+        if (!ids.has(key)) ids.set(key, new Set());
+        ids.get(key).add(row.product);
+      }
       if (batch.length < 500) break;
     }
-    const keys = [...ids].slice(pageNo * 20, pageNo * 20 + 20);
-    if (!keys.length) return [];
-    const variants = await all("catalog", "*", (q) =>
-      filtered(q).in("product", keys),
+    const keys = [...ids.keys()];
+    const start = pageNo * 20;
+    const chosen = filters.status ? keys : keys.slice(start, start + 20);
+    const products = chosen.flatMap((k) => [...ids.get(k)]);
+    const variants = [];
+    for (let i = 0; i < products.length; i += 30) {
+      variants.push(
+        ...(await all("catalog", "*", (q) =>
+          filtered(q).in("product", products.slice(i, i + 30)),
+        )),
+      );
+    }
+    const grouped = new Map(
+      groupedCatalog(variants).map((group) => [groupKey(group[0]), group]),
     );
-    variants.sort(
-      (a, b) =>
-        a.colour.localeCompare(b.colour) || Number(a.size) - Number(b.size),
-    );
-    return keys
-      .map((key) => variants.filter((r) => r.product === key))
-      .filter((group) => group.length);
+    const visible = chosen
+      .map((key) =>
+        (grouped.get(key) || []).filter(
+          (r) =>
+            !filters.status ||
+            (filters.status === "Out" ? r.qty === 0 : r.qty > 0),
+        ),
+      )
+      .filter((g) => g.length);
+    return filters.status ? visible.slice(start, start + 20) : visible;
   }, [filters, pageNo, rev, page]);
   function field(k, label, options) {
     return (
@@ -320,11 +347,17 @@ export default function Shop(props) {
                   : ["Add", "Return"].includes(reason)
                     ? +amount
                     : -amount;
-              if (+amount < 0 || !qty) return notify("Check quantity");
+              if (
+                !Number.isInteger(+amount) ||
+                +amount < 0 ||
+                !qty ||
+                adjust.qty + qty < 0
+              )
+                return notify("Check quantity");
               save(
                 "Adjust",
                 {
-                  items: [{ id: adjust.id, qty, expected: adjust.qty }],
+                  items: adjustment(adjust, qty),
                   reason,
                 },
                 () => A(null),
@@ -409,6 +442,11 @@ function DesignCard({
   busy,
 }) {
   const first = group[0];
+  const originals = [
+    ...new Map(
+      group.flatMap((r) => r.parts).map((p) => [p.product, p]),
+    ).values(),
+  ];
   const counts = drafts[first.product] ?? {};
   const adding = !!drafts[first.product];
   const change = (values) =>
@@ -455,7 +493,18 @@ function DesignCard({
             <Plus />
             Add pairs
           </button>
-          <button onClick={() => edit(first)}>Edit</button>
+          {originals.length === 1 ? (
+            <button onClick={() => edit(first.parts[0])}>Edit</button>
+          ) : (
+            <details>
+              <summary>Edit original entries</summary>
+              {originals.map((p) => (
+                <button key={p.product} onClick={() => edit(p)}>
+                  Edit · {p.sku}
+                </button>
+              ))}
+            </details>
+          )}
         </div>
       )}
       {colours.map((colour) => (
@@ -471,6 +520,9 @@ function DesignCard({
                     <label key={r.id}>
                       Size {r.size}
                       <small>{r.qty} left</small>
+                      {Math.min(...prices) !== Math.max(...prices) && (
+                        <small>{money(r.price)}</small>
+                      )}
                       <input
                         aria-label={"Pairs to add · " + colour + " · " + r.size}
                         type="number"
@@ -503,7 +555,9 @@ function DesignCard({
                   >
                     <strong>Size {r.size}</strong>
                     <small className={r.qty ? "" : "Out"}>{r.qty} left</small>
-                    {bill && <span>{money(r.price)}</span>}
+                    {(bill || Math.min(...prices) !== Math.max(...prices)) && (
+                      <span>{money(r.price)}</span>
+                    )}
                     {bill && selected && <b>{selected.qty} in bill</b>}
                   </button>
                 );
@@ -546,10 +600,7 @@ function DesignCard({
               <strong>
                 {current.colour} · Size {current.size} · {current.sku}
               </strong>
-              <p>
-                MRP {money(current.price)} · Cost {money(current.cost)} · Value{" "}
-                {money(current.worth)}
-              </p>
+              <p>MRP {money(current.price)}</p>
               <button onClick={() => adjust(current)}>Adjust stock</button>
             </div>
           )}
@@ -570,7 +621,7 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
     [debt, D] = state(credit),
     [cash, setCash] = state("");
   const { tax, total } = calculate(
-    receive ? [] : list,
+    receive ? [] : checkoutRows(list),
     form.discount,
     settings?.treatment === "Inclusive",
   );
@@ -615,7 +666,7 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
         return notify(error.message);
       }
     }
-    const items = list.map(
+    const items = (receive ? list : checkoutRows(list)).map(
       ({ id, qty, cost, price, discount, tax, loose, name }) => ({
         ...(loose ? { loose: true, name } : {}),
         id,
@@ -717,15 +768,16 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
               <b>{money(r.price * r.qty)}</b>
             </div>
           )}
-          <Field
-            label={receive ? "Purchase price (₹)" : "Discount (₹)"}
-            placeholder="0"
-            max={receive ? undefined : Math.round(r.qty * r.price * 100) / 100}
-            type="number"
-            required={receive}
-            value={receive ? r.cost : r.discount || ""}
-            on={(v) => update(r, receive ? "cost" : "discount", v)}
-          />
+          {!receive && (
+            <Field
+              label="Discount (₹)"
+              placeholder="0"
+              max={Math.round(r.qty * r.price * 100) / 100}
+              type="number"
+              value={r.discount || ""}
+              on={(v) => update(r, "discount", v)}
+            />
+          )}
           {!receive && (
             <div className="line">
               Amount
@@ -733,8 +785,11 @@ function Basket({ list, set, receive, credit, settings, done, busy, save }) {
                 {r.discount > r.qty * r.price
                   ? "Check discount"
                   : money(
-                      calculate([r], 0, settings?.treatment === "Inclusive")
-                        .total,
+                      calculate(
+                        checkoutRows([r]),
+                        0,
+                        settings?.treatment === "Inclusive",
+                      ).total,
                     )}
               </b>
             </div>
@@ -827,6 +882,11 @@ function Design({ item, cats, close, save, busy, run, refresh }) {
     ? "Shoes"
     : item.category || "Boys";
   async function persist() {
+    if (navigator.locks)
+      return navigator.locks.request("solestock-design", persistOnce);
+    return persistOnce();
+  }
+  async function persistOnce() {
     const name =
       form.category === "Shoes" ? shoeCategory(style) : form.category;
     const category =
@@ -841,26 +901,42 @@ function Design({ item, cats, close, save, busy, run, refresh }) {
     const data = {
       ...form,
       category: category.id,
+      name: form.name.trim(),
       id: item.product,
       items: items.map((r) => ({
         ...r,
         price: r.id || r.customPrice ? r.price : form.price,
-        cost: r.id || r.customCost ? r.cost : form.cost,
+        cost: r.id ? r.cost : 0,
       })),
     };
-    const request = pending || data;
-    const additions = request.items.filter((r) => Number(r.added) > 0);
-    const product = await read(
-      db.rpc("transact", { action: "Design", key: designKey, data: request }),
-    );
+    let request = pending;
+    if (!request) {
+      if (item.product) request = { design: data, received: data.items };
+      else {
+        const candidates = await all("catalog", "*", (q) =>
+          q.eq("category", name).ilike("name", "%" + data.name + "%"),
+        );
+        request = planDesign(data, name, candidates);
+      }
+    }
+    const additions = request.received.filter((r) => Number(r.added) > 0);
+    const product = request.design.items.length
+      ? await read(
+          db.rpc("transact", {
+            action: "Design",
+            key: designKey,
+            data: request.design,
+          }),
+        )
+      : null;
     if (additions.length) {
       setPending(request);
       try {
-        const variants = await all("catalog", "id,sku", (q) =>
-          q.eq("product", product),
-        );
+        const variants = product
+          ? await all("catalog", "id,sku", (q) => q.eq("product", product))
+          : [];
         const received = additions.map((r) => {
-          const v = variants.find((v) => v.sku === r.sku.trim());
+          const v = r.id ? r : variants.find((v) => v.sku === r.sku.trim());
           if (!v) throw Error("Could not find size " + r.size);
           return { id: v.id, qty: Number(r.added), cost: r.cost };
         });
@@ -872,9 +948,7 @@ function Design({ item, cats, close, save, busy, run, refresh }) {
           }),
         );
       } catch (e) {
-        throw Error(
-          "Design saved. Stock unconfirmed. Retry here. " + e.message,
-        );
+        throw Error("Stock unconfirmed. Retry here. " + e.message);
       }
     }
     close();
@@ -1021,13 +1095,7 @@ function Design({ item, cats, close, save, busy, run, refresh }) {
               />
             </label>
           </details>
-          <div className="grid2">
-            {field(
-              "cost",
-              item.product ? "New sizes · Purchase ₹" : "Purchase ₹",
-              null,
-              "number",
-            )}
+          <div>
             {field(
               "price",
               item.product ? "New sizes · MRP ₹" : "MRP ₹",
@@ -1100,15 +1168,13 @@ function Design({ item, cats, close, save, busy, run, refresh }) {
                     {r.colour} · Size {r.size}
                   </strong>
                   <div className="grid2">
-                    {["sku", "barcode", "cost", "price"].map((k, i) => (
+                    {["sku", "barcode", "price"].map((k, i) => (
                       <Field
                         key={k}
                         label={k === "price" ? "MRP ₹" : k}
                         type={i > 1 ? "number" : "text"}
                         value={
-                          !r.id &&
-                          ((k === "price" && !r.customPrice) ||
-                            (k === "cost" && !r.customCost))
+                          !r.id && k === "price" && !r.customPrice
                             ? form[k]
                             : r[k]
                         }
@@ -1120,7 +1186,6 @@ function Design({ item, cats, close, save, busy, run, refresh }) {
                                     ...a,
                                     [k]: v,
                                     customPrice: a.customPrice || k === "price",
-                                    customCost: a.customCost || k === "cost",
                                   }
                                 : a,
                             ),

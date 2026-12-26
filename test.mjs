@@ -1,3 +1,9 @@
+import {
+  groupedCatalog,
+  planDesign,
+  checkoutRows,
+  adjustment,
+} from "./lib/inventory.js";
 import { PGlite } from "@electric-sql/pglite";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -254,6 +260,80 @@ try {
   await rpc("Credit", { ...standalone, customer: "Ravi", paid: 15 });
   assert.equal(await qty(), 16);
   assert.equal((await sql("select * from debt_items")).variant, null);
+  const duplicate = {
+    ...v,
+    sku: uuid(),
+    price: Number(v.price),
+    cost: 123,
+    tax: Number(v.tax),
+  };
+  const newProduct = await rpc("Design", {
+    category,
+    name: "School",
+    sizing: "Kids",
+    active: true,
+    items: [duplicate],
+  });
+  const second = await sql("select * from catalog where product=$1", [
+    newProduct,
+  ]);
+  await rpc("Receive", { items: [{ id: second.id, cost: 123, qty: 7 }] });
+  const records = (
+    await db.query(
+      "select * from catalog where name='School' and size='08' and colour='Black'",
+    )
+  ).rows;
+  const combined = groupedCatalog(records)[0];
+  assert.equal(combined.length, 1);
+  assert.equal(combined[0].qty, 23);
+  const data = {
+    name: " school ",
+    category,
+    sizing: "Kids",
+    active: true,
+    items: [{ ...duplicate, id: null, added: 4 }],
+  };
+  const plan = planDesign(data, "School Shoes", records);
+  assert.equal(plan.design.items.length, 0);
+  assert.ok(plan.received[0].id);
+  assert.equal(
+    planDesign(
+      { ...data, items: [{ ...duplicate, size: "09", id: null }] },
+      "School Shoes",
+      records,
+    ).design.items.length,
+    1,
+  );
+  assert.equal(
+    planDesign(
+      { ...data, items: [{ ...duplicate, price: 500 }] },
+      "School Shoes",
+      records,
+    ).design.id,
+    undefined,
+  );
+  assert.equal(adjustment(combined[0], -22).length, 2);
+  const rows = checkoutRows([
+    { ...combined[0], qty: 20, available: 23, discount: 100 },
+  ]);
+  assert.equal(rows.length, 2);
+  const expected = calculate(rows, 0, false).total;
+  await rpc("Sale", {
+    items: rows,
+    total: expected,
+    paid: expected,
+    method: "Cash",
+  });
+  assert.equal(
+    Number(
+      (
+        await sql(
+          "select sum(qty) remaining from catalog where name='School' and size='08' and colour='Black'",
+        )
+      ).remaining,
+    ),
+    3,
+  );
   if (fs.existsSync("supabase/clear_test_data.sql")) {
     const settings = await sql("select * from business_settings");
     await db.exec(fs.readFileSync("supabase/clear_test_data.sql", "utf8"));

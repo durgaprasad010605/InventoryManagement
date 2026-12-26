@@ -11,6 +11,7 @@ import {
   date,
   methods,
 } from "./core";
+import { groupedCatalog } from "../lib/inventory";
 import { money } from "../lib/shop";
 import { useLocation, Link } from "react-router-dom";
 import { report, rs, billLines, billTables } from "../lib/pdf";
@@ -402,7 +403,7 @@ function Documents({ settings, busy, run }) {
         ];
       });
     } else {
-      const rows = await all("catalog");
+      const rows = groupedCatalog(await all("catalog")).flat();
       lines = rows
         .sort((a, b) =>
           String(a[t === "By size" ? "size" : "category"]).localeCompare(
@@ -415,9 +416,8 @@ function Documents({ settings, busy, run }) {
           r.colour,
           r.size,
           r.qty + " pairs",
-          rs(r.cost),
           rs(r.price),
-          rs(r.worth),
+          rs(r.qty * r.price),
         ]);
     }
     if (["By size", "Inventory", "By category"].includes(t) && lines.length)
@@ -427,9 +427,8 @@ function Documents({ settings, busy, run }) {
         "Colour",
         "Size",
         "Pairs",
-        "Cost",
         "MRP",
-        "Value",
+        "Retail value",
       ];
     if (!lines.length) throw Error("No records to export");
     output(

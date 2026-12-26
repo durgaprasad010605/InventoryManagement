@@ -135,6 +135,28 @@ try {
           qty: 2,
         },
       );
+      data.catalog[0].qty = 8;
+      data.catalog.push({
+        ...data.catalog[0],
+        id: "4",
+        product: "second-product",
+        qty: 4,
+        sku: "OTHER",
+      });
+      if (
+        design &&
+        path === "catalog" &&
+        new URL(route.request().url()).searchParams.has("name")
+      ) {
+        data.catalog = design.items.map((r, i) => ({
+          ...r,
+          id: String(i + 1),
+          category: "Shoes - Belt",
+          name: "187",
+          product: "product-1",
+          qty: Number(r.added),
+        }));
+      }
       if (design && route.request().url().includes("select=id%2Csku"))
         data.catalog = design.items.map((r, i) => ({
           ...r,
@@ -228,6 +250,11 @@ try {
       if (path === "stock") {
         await page.getByText("18 pairs").waitFor();
         assert.equal(await page.locator(".design").count(), 1);
+        assert.equal(
+          await page.getByRole("button", { name: /Size 08/ }).count(),
+          1,
+        );
+        await page.getByText("12 left", { exact: true }).waitFor();
         await page.getByText("Add pairs").click();
         await page.getByLabel("Pairs to add · Black · 08").fill("3");
         await page.getByLabel("Pairs to add · White · 10").fill("7");
@@ -255,6 +282,7 @@ try {
       }
       if (path === "stock?new") {
         await page.locator("dialog").waitFor();
+        assert.equal(await page.getByText(/Purchase/).count(), 0);
         await page.getByLabel("Design name").fill("187");
         const modal = page.locator("dialog");
         await modal.getByLabel("Category").selectOption("Shoes");
@@ -274,6 +302,24 @@ try {
         );
         assert.equal(design.category, "4");
         assert.equal(writes.at(-1).data.items[0].qty, 3);
+        if (width === 390) {
+          const count = writes.length;
+          await page
+            .getByRole("button", { name: "Add footwear", exact: true })
+            .click();
+          await modal.getByLabel("Design name").fill("187");
+          await modal.getByLabel("Category").selectOption("Shoes");
+          await modal.getByLabel("Shoe style").selectOption("Belt");
+          await modal.getByLabel("MRP ₹").first().fill("189");
+          await modal.getByLabel("Black · Size 08 · Pairs to add").fill("5");
+          await modal.getByText(/Save design/).click();
+          await page.getByText("Design saved", { exact: false }).click();
+          assert.equal(writes.length, count + 1);
+          assert.equal(writes.at(-1).action, "Receive");
+          assert.deepEqual(writes.at(-1).data.items, [
+            { id: "1", qty: 5, cost: 0 },
+          ]);
+        }
       }
     }
     console.log("Layout passed", width);

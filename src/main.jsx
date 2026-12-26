@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import {
   db,
+  all,
   Field,
   read,
   useRows,
@@ -38,6 +39,7 @@ import {
   date,
   State,
 } from "./core";
+import { groupedCatalog } from "../lib/inventory";
 import { money } from "../lib/shop";
 import Shop from "./Shop";
 const Records = React.lazy(() => import("./Records"));
@@ -264,10 +266,23 @@ function App() {
     () => read(db.from("categories").select().order("name")),
     [rev],
   );
-  const stats = useRows(
-    () => read(db.from("overview").select().single()),
-    [rev],
-  );
+  const stats = useRows(async () => {
+    const stats = await read(db.from("overview").select().single());
+    if (page !== 0) return stats;
+    const designs = groupedCatalog(
+      await all(
+        "catalog",
+        "id,name,category,brand,sizing,active,size,colour,price,tax,qty",
+      ),
+    );
+    const variants = designs.flat();
+    return {
+      ...stats,
+      designs: designs.length,
+      variants: variants.length,
+      empty: variants.filter((r) => r.qty === 0).length,
+    };
+  }, [rev, page]);
   const props = {
     settings,
     cats,
